@@ -1,0 +1,9 @@
+*.ini
+.env
+.venv/
+*.log
+*.tmp
+*.cache
+*.DS_Store
+.pyc
+__pycache__/
