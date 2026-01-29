@@ -1,3 +1,2 @@
-id1
-
-LOTODA-1234
+lotoda12
+lotoda23

@@ -65,7 +65,9 @@ class mainUI:
         self.update_state()
         self.on_new_image_1()
         self.on_new_image_2()
+        self.load_pil_image_from_path()
         self.show_result()
+
         
         self.canvases = [
             self.canvas1,
@@ -613,7 +615,8 @@ class mainUI:
         roi_name: str,
         roi: Tuple[int, int, int, int],
         image_size: Tuple[int, int],
-        template_path: str
+        template_path: str,
+        image_with_roi: str
     ) -> None:
         x_min, y_min, x_max, y_max = roi
 
@@ -625,6 +628,7 @@ class mainUI:
             "width": x_max - x_min,
             "height": y_max - y_min,
             "template_path": template_path,
+            "image_with_roi":image_with_roi,
             "image_size": list(image_size),
             "created_time": datetime.now().isoformat()
         }
@@ -665,8 +669,10 @@ class mainUI:
             roi_name="detect_roi",
             roi=roi,
             image_size=roi_image.size,
-            template_path="roi/roi_detect.png"
+            template_path="roi/roi_detect.png",
+            image_with_roi="roi/image_with_roi.png"
         )
+        preview.save("roi/image_with_roi.png")
         roi_image.save("roi/roi_detect.png")
 
     def handle_sample_roi(self, roi_image, roi) -> None:
@@ -689,12 +695,66 @@ class mainUI:
             roi_name="object_roi",
             roi=roi,
             image_size=object_image.size,
-            template_path="roi/object.png"
+            template_path="roi/object.png",
+            image_with_roi="null"
         )
         print("Object saved:", roi)
 
     def add_sample_done(self):
         self.sample_draw.destroy()
+
+    def load_pil_image_from_path(self):
+        config_path = r"D:\personalProject\FPC_Trace_V2\roi\roi_config.json"
+
+        with open(config_path, "r", encoding="utf-8") as f:
+            config = json.load(f)
+        
+        detect_roi = config.get("detect_roi", {})
+        object_roi = config.get("object_roi", {})
+
+        image1 = None
+        image2 = None
+
+        detect_roi_path = detect_roi.get("image_with_roi")
+        if isinstance(detect_roi_path, str) and os.path.isfile(detect_roi_path):
+            image1 = Image.open(detect_roi_path).convert("RGB")
+
+        object_roi_path = object_roi.get("template_path")
+        if isinstance(object_roi_path, str) and os.path.isfile(object_roi_path):
+            image2 = Image.open(object_roi_path).convert("RGB")
+
+        if image1 is not None and image2 is not None:
+
+            preview_detect = image_handler.resize_letterbox(
+                image1,
+                480,
+                270
+            )
+
+            preview_object = image_handler.resize_letterbox(
+                image2,
+                480,
+                270
+            )   
+
+            self.tkdetect_image_mask = ImageTk.PhotoImage(preview_detect)
+            self.tk_object_image_mask = ImageTk.PhotoImage(preview_object)
+
+            self.mask_canvas3.delete("all")
+            self.mask_canvas4.delete("all")
+
+            self.mask_canvas3.create_image(
+                0,
+                0,
+                anchor="nw",
+                image=self.tkdetect_image_mask
+            )
+            self.mask_canvas4.create_image(
+                0,
+                0,
+                anchor="nw",
+                image=self.tk_object_image_mask
+            )
 
     def _create_footer(self):
         self.footer = ttk.Frame(self.app, padding=5)

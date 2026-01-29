@@ -1,11 +1,16 @@
 from Create_image_queue import image_queue_part_1, image_queue_part_2
 import cv2
+import os
 import numpy as np
 from PIL import Image, ImageFilter
 from typing import List, Optional
 import threading
 import time
 import json
+from typing import Tuple
+
+PIXEL_DIFF_THRESHOLD = 25
+MAX_DEFECT_PIXELS = 50
 
 class FrameData:
     image_1 = None
@@ -65,9 +70,9 @@ class ImageHandler:
         canvas.paste(resized, (offset_x, offset_y))
 
         canvas = canvas.filter(ImageFilter.UnsharpMask(
-            radius=1.0,
-            percent=120,
-            threshold=3
+            radius=0.5,
+            percent=150,
+            threshold=0
         ))
         return canvas
     
@@ -114,7 +119,7 @@ class DisplayThread(threading.Thread):
                 frame_2_result_resize = crop_and_display_rois_from_config(image=frame_2_np, 
                                                                             config_path=r"D:\personalProject\FPC_Trace_V2\roi\roi_config.json",
                 )
-                frame_1_result_resize = Image.fromarray(frame_2_result_resize)
+                frame_2_result_resize = Image.fromarray(frame_2_result_resize)
                 FrameData.image_2 = self._image_handler.resize_letterbox(frame_2_result_resize, 640, 360)
 
             time.sleep(0.005)  # tránh ăn CPU 100%
@@ -150,28 +155,53 @@ def crop_and_display_rois_from_config(
     if object_roi is None:
         raise KeyError("object_roi not found in config")
 
-    ox1 = int(object_roi["x_min"])
-    oy1 = int(object_roi["y_min"])
-    ox2 = int(object_roi["x_max"])
-    oy2 = int(object_roi["y_max"])
+    object_roi_image = object_roi.get("template_path")
 
-    object_roi_image = image[oy1:oy2, ox1:ox2].copy()
+    if object_roi_image is None:
+        raise ValueError("template_path not found in object_roi")
 
-    if object_roi_image.size == 0:
-        raise ValueError("object_roi crop failed")
+    if not os.path.exists(object_roi_image):
+        raise FileNotFoundError(f"Template image not found: {object_roi_image}")
 
-    found, bbox, score, image_matching = find_object_in_detect_roi(
+    object_roi_image = cv2.imread(object_roi_image, cv2.IMREAD_COLOR)
+
+    if object_roi_image is None:
+        raise ValueError(f"Failed to load image from: {object_roi_image}")
+
+
+    is_pass, defect_pixels, overlay_image  = find_object_in_detect_roi(
     detect_roi_image=detect_roi_image,
     object_template=object_roi_image,
     threshold=0.8,
     debug=True
     )
 
-    if found:
-        print(f"[INFO] Object found at {bbox}, score={score:.4f}")
-    else:
-        print(f"[INFO] Object NOT found, score={score:.4f}")
-    return image_matching
+    image[
+        dy1:dy2,
+        dx1:dx2
+    ] = overlay_image
+    # Vẽ status tổng trên ảnh gốc (tùy chọn)
+    status_text = "PASS" if is_pass else "FAIL"
+    status_color = (0, 255, 0) if is_pass else (255, 0, 0)
+
+    cv2.putText(
+        image,
+        f"{status_text} | Defect pixels: {defect_pixels}",
+        (30, 50),
+        cv2.FONT_HERSHEY_SIMPLEX,
+        2.0,
+        status_color,
+        4
+    )
+
+    return image
+
+
+def highlight_with_colormap(detect_roi_image: np.ndarray) -> np.ndarray:
+    gray = cv2.cvtColor(detect_roi_image, cv2.COLOR_BGR2GRAY)
+    colored = cv2.applyColorMap(gray, cv2.COLORMAP_JET)
+    return colored
+
 
 def find_object_in_detect_roi(
     detect_roi_image: np.ndarray,
@@ -208,7 +238,7 @@ def find_object_in_detect_roi(
         print(f"[DEBUG] Object match score: {max_val:.4f}")
 
     if max_val < threshold:
-        return False, (0, 0, 0, 0), max_val
+        return False, dh*dw, highlight_with_colormap(detect_roi_image)
 
     # ---------- Bounding box ----------
     x_min = max_loc[0]
@@ -216,33 +246,105 @@ def find_object_in_detect_roi(
     x_max = x_min + tw
     y_max = y_min + th
 
-    # ---------- Debug visualization ----------
-    if debug:
-        vis = detect_roi_image.copy()
-        cv2.rectangle(
-            vis,
-            (x_min, y_min),
-            (x_max, y_max),
-            (0, 255, 0),
-            2
+    # ---------- Crop object ----------
+    object_roi = detect_roi_image[
+        y_min:y_max,
+        x_min:x_max
+    ].copy()
+
+    # ---------- Pixel difference inspection ----------
+    bbox = (x_min, y_min, x_max, y_max)
+
+    # vis = detect_roi_image.copy()
+    # cv2.rectangle(
+    #     vis,
+    #     (x_min, y_min),
+    #     (x_max, y_max),
+    #     (0, 255, 0),
+    #     2
+    # )
+    # cv2.imshow("template", object_template)
+    # cv2.imshow("object_template", object_roi)
+    is_pass, defect_pixels, overlay_image = pixel_difference_inspection(
+                                                                    object_template=object_template,
+                                                                    matched_roi=object_roi,
+                                                                    base_image=detect_roi_image,
+                                                                    bbox=bbox,
+                                                                    pixel_diff_threshold=PIXEL_DIFF_THRESHOLD,
+                                                                    max_defect_pixels=MAX_DEFECT_PIXELS
+                                                                )
+
+    return is_pass, defect_pixels, overlay_image
+
+def pixel_difference_inspection(
+    object_template: np.ndarray,
+    matched_roi: np.ndarray,
+    base_image: np.ndarray,
+    bbox: Tuple[int, int, int, int],
+    pixel_diff_threshold: int,
+    max_defect_pixels: int
+) -> Tuple[bool, int, np.ndarray]:
+
+    # ---- Safety check ----
+    if object_template.shape[:2] != matched_roi.shape[:2]:
+        raise ValueError(
+            "Template size and matched ROI size do not match"
         )
-        cv2.putText(
-            vis,
-            f"{max_val:.3f}",
-            (x_min, y_min - 5),
-            cv2.FONT_HERSHEY_SIMPLEX,
-            0.6,
-            (0, 255, 0),
-            2
-        )
-        # cv2.imshow("Object Matching Result", vis)
-        # cv2.waitKey(0)
-        # cv2.destroyAllWindows()
 
-    return True, (x_min, y_min, x_max, y_max), max_val, vis
+    x_min, y_min, x_max, y_max = bbox
+    obj_h, obj_w = matched_roi.shape[:2]
 
+    # ---- Convert to grayscale ----
+    template_gray = cv2.cvtColor(object_template, cv2.COLOR_BGR2GRAY)
+    roi_gray = cv2.cvtColor(matched_roi, cv2.COLOR_BGR2GRAY)
+    # ---- Absolute difference ----
+    diff = cv2.absdiff(roi_gray, template_gray)
 
+    # ---- Threshold to binary mask ----
+    _, diff_binary = cv2.threshold(
+        diff,
+        pixel_diff_threshold,
+        255,
+        cv2.THRESH_BINARY
+    )
 
+    # ---- Count defect pixels ----
+    defect_pixel_count = cv2.countNonZero(diff_binary)
 
+    # ---- Inspection decision ----
+    is_pass = defect_pixel_count <= max_defect_pixels
 
+    # ======================================================
+    # ------------------- Visualization --------------------
+    # ======================================================
+    overlay = base_image.copy()
+
+    # Convert defect mask to RED overlay
+    defect_mask_color = cv2.cvtColor(diff_binary, cv2.COLOR_GRAY2BGR)
+    defect_mask_color[:, :, 1:] = 0  # giữ RED channel
+
+    overlay[y_min:y_min + obj_h, x_min:x_min + obj_w] = cv2.addWeighted(
+        overlay[y_min:y_min + obj_h, x_min:x_min + obj_w],
+        1.0,
+        defect_mask_color,
+        0.7,
+        0
+    )
+
+    # Draw bounding box
+    status_color = (0, 255, 0) if is_pass else (0, 0, 255)
+    cv2.rectangle(
+        overlay,
+        (x_min, y_min),
+        (x_max, y_max),
+        status_color,
+        2
+    )
+    # cv2.imshow("template", template_gray)
+    # cv2.imshow("roi", roi_gray)
+    # cv2.imshow("overlay", overlay)
+    # cv2.waitKey(0)
+    # cv2.destroyAllWindows()
+    # Draw text
+    return is_pass, defect_pixel_count, overlay
 

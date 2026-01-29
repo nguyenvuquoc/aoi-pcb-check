@@ -1,30 +1,32 @@
 {
     "detect_roi": {
-        "x_min": 1522,
-        "y_min": 387,
-        "x_max": 1662,
-        "y_max": 534,
-        "width": 140,
-        "height": 147,
+        "x_min": 946,
+        "y_min": 238,
+        "x_max": 1356,
+        "y_max": 433,
+        "width": 410,
+        "height": 195,
         "template_path": "roi/roi_detect.png",
+        "image_with_roi": "roi/image_with_roi.png",
         "image_size": [
-            140,
-            147
+            410,
+            195
         ],
-        "created_time": "2026-01-28T17:29:35.347123"
+        "created_time": "2026-01-29T15:09:50.320382"
     },
     "object_roi": {
-        "x_min": 1572,
-        "y_min": 448,
-        "x_max": 1617,
-        "y_max": 486,
-        "width": 45,
-        "height": 38,
+        "x_min": 1146,
+        "y_min": 244,
+        "x_max": 1180,
+        "y_max": 357,
+        "width": 34,
+        "height": 113,
         "template_path": "roi/object.png",
+        "image_with_roi": "null",
         "image_size": [
-            45,
-            38
+            34,
+            113
         ],
-        "created_time": "2026-01-28T17:29:42.365678"
+        "created_time": "2026-01-29T15:09:58.795964"
     }
 }
