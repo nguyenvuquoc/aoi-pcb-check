@@ -1,6 +1,7 @@
 import ttkbootstrap as ttk
 from ttkbootstrap.constants import *
-from PIL import ImageTk
+from tkinter import filedialog
+from PIL import ImageTk, Image, ImageDraw
 from modbus_module import ModbusClientWrapper
 from iniparser import IniConfigLoader
 from FileSystemEventHandler import RootFolderMonitor, global_vars
@@ -11,16 +12,22 @@ import threading
 import os
 import queue
 from typing import List
-from Image_processing import DisplayThread, ImageHandler
+from Image_processing import DisplayThread, ImageHandler, FrameData
+from typing import Tuple
+import json
+import numpy as np
 
-#
-#
-ROOT_FOLDER = r"D:\personalProject\FPC_Trace\root"
+ROOT_FOLDER = r"D:\personalProject\FPC_Trace_V2\root"
 ROOT_FOLDER_CAM1 = os.path.join(ROOT_FOLDER, "cam1")
 ROOT_FOLDER_CAM2 = os.path.join(ROOT_FOLDER, "cam2")
 
 modbus = ModbusClientWrapper(".\config\config.ini")
 iniparser = IniConfigLoader(".\config\config.ini")
+
+
+class showResultAOI:
+    old_result_1 = None
+    old_result_2 = None
 
 class buttonEvent(Enum):
     STOP = auto()
@@ -58,6 +65,7 @@ class mainUI:
         self.update_state()
         self.on_new_image_1()
         self.on_new_image_2()
+        self.show_result()
         
         self.canvases = [
             self.canvas1,
@@ -91,7 +99,7 @@ class mainUI:
 
         ttk.Label(
             self.header,
-            text="FPC Trace Inspection System - Công ty TNHH Giải Pháp Công Nghệ LOTODA",
+            text="PCB AOI Inspection System - Công ty TNHH Giải Pháp Công Nghệ LOTODA",
             font=("Segoe UI", 18,"bold")
         ).pack(anchor=W, side=LEFT)
 
@@ -356,6 +364,9 @@ class mainUI:
         self.canvas8.pack(fill="both", expand=True)
     
     def _create_sample_template(self, parent):
+        IMAGE_WIDTH = 640
+        IMAGE_HEIGHT = 360
+
         self.sample_template_group = ttk.Labelframe(
             parent,
             text="Sample Template",
@@ -366,17 +377,324 @@ class mainUI:
 
         # Cấu hình grid
         self.sample_template_group.columnconfigure(0, weight=1)
-        self.sample_template_group.rowconfigure(0, weight=1)
+        self.sample_template_group.columnconfigure(1, weight=1)
+        self.sample_template_group.rowconfigure(0, weight=0)
+        self.sample_template_group.rowconfigure(1, weight=1)
 
-        # Placeholder label
-        placeholder_label = ttk.Label(
+        # Tạo 2 groups chính
+        self.result_group = ttk.Labelframe(
             self.sample_template_group,
-            text="Sample Template Functionality Coming Soon...",
-            font=("Segoe UI", 14),
-            anchor="center"
+            text="Result AOI",
+            padding=5,
         )
-        placeholder_label.grid(row=0, column=0, sticky="nsew")
+        self.mask_group = ttk.Labelframe(
+            self.sample_template_group,
+            text="Mask Template",
+            padding=5
+        )
 
+        # Đặt 2 groups vào column 0 và 1
+        self.result_group.grid(row=1, column=0, sticky="nsew", padx=5, pady=5)
+        self.mask_group.grid(row=1, column=1, sticky="nsew", padx=5, pady=5)
+
+        self.result_image_1 = ttk.Labelframe(self.result_group, text="Result 1", bootstyle=PRIMARY, padding=5)
+        self.result_image_2 = ttk.Labelframe(self.result_group, text="Result 2", bootstyle=PRIMARY, padding=5)
+
+        self.mask_image = ttk.Labelframe(self.mask_group, text="Roi", bootstyle=PRIMARY, padding=5)
+        self.object_image = ttk.Labelframe(self.mask_group, text="Object", bootstyle=PRIMARY, padding=5)
+
+        self.result_image_1.grid(row=0, column=0, sticky="nsew", padx=5, pady=5)
+        self.result_image_2.grid(row=0, column=1, sticky="nsew", padx=5, pady=5)
+
+        self.mask_image.grid(row=0, column=1, sticky="nsew", padx=5, pady=5)
+        self.object_image.grid(row=1, column=1, sticky="nsew", padx=5, pady=5)
+
+        button_image = ttk.Frame(self.sample_template_group)
+        button_image.grid(row=0, column=0, sticky="nsew", padx=5, pady=5)
+
+        self.button_add_image = ttk.Button(
+            button_image,
+            text="Lấy mẫu",
+            width=12,
+            bootstyle=(PRIMARY, OUTLINE),
+            command=self.open_sample_canvas
+        )
+        self.button_add_image.pack(side="left", padx=10)
+
+
+        self.result_canvas1 = ttk.Canvas(
+            self.result_image_1,
+            width=IMAGE_WIDTH,
+            height=IMAGE_HEIGHT,
+        )
+        self.result_canvas1.pack(fill="both", expand=True)
+
+        self.result_canvas2 = ttk.Canvas(
+            self.result_image_2,
+            width=IMAGE_WIDTH,
+            height=IMAGE_HEIGHT,
+            bg="black"
+        )
+        self.result_canvas2.pack(fill="both", expand=True)
+
+        self.mask_canvas3 = ttk.Canvas(
+            self.mask_image,
+            width=480,
+            height=270,
+            bg="black"
+        )
+        self.mask_canvas3.pack(fill="both", expand=True)
+
+        self.mask_canvas4 = ttk.Canvas(
+            self.object_image,
+            width=480,
+            height=270,
+            bg="black"
+        )
+        self.mask_canvas4.pack(fill="both", expand=True)
+
+
+    def open_sample_canvas(self) -> None:
+        
+        self.sample_draw = ttk.Labelframe(
+            self.sample_template_group,
+            text="Sample Template",
+            bootstyle=INFO,
+            padding=5
+        )
+        self.sample_draw.grid(row=0, column=0, rowspan=2, sticky="nsew", pady=5)
+
+        # Cấu hình grid
+        self.sample_draw.columnconfigure(0, weight=0)
+        self.sample_draw.columnconfigure(1, weight=1)
+        self.sample_draw.rowconfigure(0, weight=1)
+
+        self.sample_canvas = ttk.Canvas(
+            self.sample_draw,
+            width=1280,
+            height=720,
+            background="black",
+            highlightthickness=2
+        )
+        self.sample_canvas.grid(row=0, column=1, sticky="nsew", padx=5, pady=5)
+
+        button_get_object = ttk.Frame(self.sample_draw)
+        button_get_object.grid(row=0, column=0, sticky="nsew", padx=5, pady=5)
+
+        self.button_add_roi = ttk.Button(
+            button_get_object,
+            text="Chọn vùng",
+            width=12,
+            bootstyle=(PRIMARY, OUTLINE),
+            command=lambda: self.start_draw(self.handle_select_roi)
+        )
+        self.button_add_roi.pack(side="top", padx=5, pady= 10)
+
+        self.button_add_object = ttk.Button(
+            button_get_object,
+            text="Lấy mẫu",
+            width=12,
+            bootstyle=(PRIMARY, OUTLINE),
+            command=lambda: self.start_draw(self.handle_sample_roi)
+        )
+        self.button_add_object.pack(side="top", padx=5, pady=10)
+
+        self.button_add_object = ttk.Button(
+            button_get_object,
+            text="Done",
+            width=12,
+            bootstyle=(PRIMARY, OUTLINE),
+            command=self.add_sample_done
+        )
+        self.button_add_object.pack(side="top", padx=5, pady=10)
+
+        # Mở file dialog
+        image_path = filedialog.askopenfilename(
+            title="Chọn ảnh lấy mẫu",
+            filetypes=[
+                ("Image Files", "*.png *.jpg *.jpeg *.bmp"),
+                ("All Files", "*.*")
+            ]
+        )
+
+        if not image_path:
+            return
+
+        # Load ảnh bằng OpenCV
+        self.image_sample = image_handler.safe_open_image(image_path)
+        self.pil_image_sample = image_handler.resize_letterbox(self.image_sample, 1280, 720)
+        self.tk_image_sample = ImageTk.PhotoImage(self.pil_image_sample)
+
+        # Hiển thị ảnh
+        self.sample_canvas.create_image(
+            0, 0,
+            anchor="nw",
+            image=self.tk_image_sample
+        )
+    def start_draw(self, post_roi_handler):
+        # ROI variables
+        self.roi_start_x = 0
+        self.roi_start_y = 0
+        self.roi_rect_id = None
+
+        self.post_roi_handler = post_roi_handler
+        # Mouse bindings
+        self.sample_canvas.bind("<ButtonPress-1>", self._on_mouse_press)
+        self.sample_canvas.bind("<B1-Motion>", self._on_mouse_drag)
+        self.sample_canvas.bind("<ButtonRelease-1>", self._on_mouse_release)
+        
+    def _on_mouse_press(self, event) -> None:
+        self.roi_start_x = event.x
+        self.roi_start_y = event.y
+
+        # Xóa ROI cũ nếu có
+        if self.roi_rect_id is not None:
+            self.sample_canvas.delete(self.roi_rect_id)
+            self.roi_rect_id = None
+
+        # Tạo rectangle mới
+        self.roi_rect_id = self.sample_canvas.create_rectangle(
+            self.roi_start_x,
+            self.roi_start_y,
+            self.roi_start_x,
+            self.roi_start_y,
+            outline="red",
+            width=2
+        )
+    def _on_mouse_drag(self, event) -> None:
+        if self.roi_rect_id is None:
+            return
+
+        self.sample_canvas.coords(
+            self.roi_rect_id,
+            self.roi_start_x,
+            self.roi_start_y,
+            event.x,
+            event.y
+        )
+    def _on_mouse_release(self, event) -> None:
+        if self.roi_rect_id is None:
+            return
+
+        x1, y1, x2, y2 = self.sample_canvas.coords(self.roi_rect_id)
+
+        cx_min = min(x1, x2)
+        cy_min = min(y1, y2)
+        cx_max = max(x1, x2)
+        cy_max = max(y1, y2)
+
+        canvas_width = 1280
+        canvas_height = 720
+
+        image_resize = image_handler.resize_letterbox(
+            self.image_sample, 1920, 1080
+        )
+        image_width, image_height = image_resize.size
+
+        scale_x = image_width / canvas_width
+        scale_y = image_height / canvas_height
+
+        roi = (
+            int(cx_min * scale_x),
+            int(cy_min * scale_y),
+            int(cx_max * scale_x),
+            int(cy_max * scale_y),
+        )
+
+        self.current_roi = roi
+
+        # GỌI CALLBACK TÙY CHỨC NĂNG
+        if callable(self.post_roi_handler):
+            self.post_roi_handler(image_resize, roi)
+
+    def save_roi_to_json(
+        self,
+        json_path: str,
+        roi_name: str,
+        roi: Tuple[int, int, int, int],
+        image_size: Tuple[int, int],
+        template_path: str
+    ) -> None:
+        x_min, y_min, x_max, y_max = roi
+
+        roi_data = {
+            "x_min": x_min,
+            "y_min": y_min,
+            "x_max": x_max,
+            "y_max": y_max,
+            "width": x_max - x_min,
+            "height": y_max - y_min,
+            "template_path": template_path,
+            "image_size": list(image_size),
+            "created_time": datetime.now().isoformat()
+        }
+
+        if os.path.exists(json_path):
+            with open(json_path, "r", encoding="utf-8") as f:
+                config = json.load(f)
+        else:
+            config = {}
+
+        config[roi_name] = roi_data
+
+        with open(json_path, "w", encoding="utf-8") as f:
+            json.dump(config, f, indent=4, ensure_ascii=False)
+
+    def handle_select_roi(self, image, roi) -> None:
+        print("Selected ROI:", roi)
+
+        roi_image = image.crop(roi)
+        draw = ImageDraw.Draw(image)
+        draw.rectangle(
+            [(roi[0], roi[1]), (roi[2], roi[3])],
+            outline="red",
+            width=2
+        )
+
+        preview = image_handler.resize_letterbox(image, 480, 270)
+        self.tk_image_mask = ImageTk.PhotoImage(preview)
+
+        self.mask_canvas3.create_image(
+            0, 0,
+            anchor="nw",
+            image=self.tk_image_mask
+        )
+
+        self.save_roi_to_json(
+            json_path="roi/roi_config.json",
+            roi_name="detect_roi",
+            roi=roi,
+            image_size=roi_image.size,
+            template_path="roi/roi_detect.png"
+        )
+        roi_image.save("roi/roi_detect.png")
+
+    def handle_sample_roi(self, roi_image, roi) -> None:
+        object_image = roi_image.crop(roi)
+        self.roi_image = object_image
+
+        preview_object = image_handler.resize_letterbox(object_image, 480, 270)
+        self.tk_object_image_mask = ImageTk.PhotoImage(preview_object)
+
+        self.mask_canvas4.create_image(
+            0, 0,
+            anchor="nw",
+            image=self.tk_object_image_mask
+        )
+
+        object_image.save("roi/object.png")
+
+        self.save_roi_to_json(
+            json_path="roi/roi_config.json",
+            roi_name="object_roi",
+            roi=roi,
+            image_size=object_image.size,
+            template_path="roi/object.png"
+        )
+        print("Object saved:", roi)
+
+    def add_sample_done(self):
+        self.sample_draw.destroy()
 
     def _create_footer(self):
         self.footer = ttk.Frame(self.app, padding=5)
@@ -522,8 +840,31 @@ class mainUI:
                 self.canvas_index_2 = (self.canvas_index_2 + 1) % len(self.canvases_2)
                 pathImage.show_old_IMAGE_PATH_2 = current_path
             pathImage.new_cam2_paths.pop(0)
-        self.app.after(100, self.on_new_image_2)
+        self.app.after(102, self.on_new_image_2)
 
+    def show_result(self) -> None:
+        # print("Checking for new result images...")
+        result_1 = FrameData.image_1
+        result_2 = FrameData.image_2
+
+        if result_1 != showResultAOI.old_result_1:
+            print("Show new result image 1")
+            
+            self.tk_result_images_1 = ImageTk.PhotoImage(result_1)
+            self.result_canvas1.delete("all")
+            self.result_canvas1.create_image(0, 0, anchor="nw",image=self.tk_result_images_1)
+            showResultAOI.old_result_1 = result_1
+
+        if result_2 != showResultAOI.old_result_2:
+            print("Show new result image 2")
+
+            self.tk_result_images_2 = ImageTk.PhotoImage(result_2)
+            self.result_canvas2.delete("all")
+            self.result_canvas2.create_image(0, 0, anchor="nw",image=self.tk_result_images_2)
+            showResultAOI.old_result_2 = result_2
+
+        self.app.after(105, self.show_result)
+        
 def run_modbus(modbus: ModbusClientWrapper) -> None:
     last_reconnect_time = 0.0
     while True:
@@ -573,13 +914,13 @@ def main_app():
         print(f"Error in main_app: {e}")
 
 
-# monitor = RootFolderMonitor(ROOT_FOLDER_CAM1, ROOT_FOLDER_CAM2)
-# monitor_thread = threading.Thread(
-#     target=monitor.run,
-#     name="RootFolderMonitorThread",
-#     daemon=True
-# )
-# monitor_thread.start()
+monitor = RootFolderMonitor(ROOT_FOLDER_CAM1, ROOT_FOLDER_CAM2)
+monitor_thread = threading.Thread(
+    target=monitor.run,
+    name="RootFolderMonitorThread",
+    daemon=True
+)
+monitor_thread.start()
 
 # modbus_thread = threading.Thread(
 #     target=run_modbus,
@@ -594,15 +935,15 @@ if __name__ == "__main__":
     display_thread = DisplayThread(image_handler)
 
     # print("Starting image display thread...")
-    # display_thread.start()
+    display_thread.start()
     main_app()
     try:
         while True:
             pass
     except KeyboardInterrupt:
         # modbus.stop()
-        # monitor.stop()
-        # monitor_thread.join()
+        monitor.stop()
+        monitor_thread.join()
         # modbus_thread.join()
         print("Program stopped cleanly")
 

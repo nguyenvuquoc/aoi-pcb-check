@@ -1,0 +1,30 @@
+{
+    "detect_roi": {
+        "x_min": 1522,
+        "y_min": 387,
+        "x_max": 1662,
+        "y_max": 534,
+        "width": 140,
+        "height": 147,
+        "template_path": "roi/roi_detect.png",
+        "image_size": [
+            140,
+            147
+        ],
+        "created_time": "2026-01-28T17:29:35.347123"
+    },
+    "object_roi": {
+        "x_min": 1572,
+        "y_min": 448,
+        "x_max": 1617,
+        "y_max": 486,
+        "width": 45,
+        "height": 38,
+        "template_path": "roi/object.png",
+        "image_size": [
+            45,
+            38
+        ],
+        "created_time": "2026-01-28T17:29:42.365678"
+    }
+}

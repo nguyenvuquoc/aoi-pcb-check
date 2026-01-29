@@ -220,10 +220,37 @@ def inspect_object_using_relative_mapping(
 
     return True
 
+from tkinter import Tk, filedialog
+
+def select_inspection_image():
+    """
+    Open native file dialog to select inspection image.
+    Return image path or None if user cancels.
+    """
+    root = Tk()
+    root.withdraw()  # không hiển thị cửa sổ Tk
+    root.attributes("-topmost", True)
+
+    image_path = filedialog.askopenfilename(
+        title="Select inspection image",
+        filetypes=[
+            ("Image files", "*.png *.jpg *.jpeg *.bmp"),
+            ("All files", "*.*")
+        ]
+    )
+
+    root.destroy()
+
+    if image_path == "":
+        return None
+
+    return image_path
+
+
 if __name__ == "__main__":
 
     reference_image = r"D:\personalProject\FPC_Trace_V2\dataset\clean.jpg"
-    inspection_image = r"D:\personalProject\FPC_Trace_V2\dataset\error2.jpg"
+    # inspection_image = r"D:\personalProject\FPC_Trace_V2\dataset\error2.jpg"
 
     template_path = r"D:\personalProject\FPC_Trace_V2\dataset\template.png"
     object_path = r"D:\personalProject\FPC_Trace_V2\dataset\object.png"
@@ -238,11 +265,18 @@ if __name__ == "__main__":
     )
 
     # -------- Stage 2: inspect object theo tọa độ tương đối --------
-    inspect_object_using_relative_mapping(
-        image_path=inspection_image,
-        template_path=template_path,
-        object_template_path=object_path,
-        config_path=config_path,
-        threshold=0.95
-    )
+    while True:
+        inspection_image = select_inspection_image()
+
+        if inspection_image is None:
+            print("[INFO] User cancelled. Exit program.")
+            break
+
+        inspect_object_using_relative_mapping(
+            image_path=inspection_image,
+            template_path=template_path,
+            object_template_path=object_path,
+            config_path=config_path,
+            threshold=0.8
+        )
 
